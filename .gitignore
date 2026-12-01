@@ -1,0 +1,40 @@
+
+# Keil MDK-ARM compilation output
+MDK-ARM/Objects/
+MDK-ARM/Listings/
+
+# Keil user-specific settings
+*.uvoptx
+*.uvguix.*
+
+# Temporary files
+*.bak
+*.tmp
+*~
+
+# Windows system files
+Thumbs.db
+Desktop.ini
+# Keil build files
+*.o
+*.d
+*.axf
+*.hex
+*.elf
+*.map
+*.lst
+*.crf
+*.dep
+*.iex
+*.lnp
+
+# Keil generated folders
+/MDK-ARM/Motor_Control/
+/MDK-ARM/RTE/Device/
+# User-specific settings
+*.uvguix.*
+*.uvoptx
+*.bak
+*.tmp
+# Unused CMSIS startup/linker templates
+/Drivers/CMSIS/Device/ST/STM32F1xx/Source/Templates/
