@@ -43,6 +43,8 @@
 /* Private variables ---------------------------------------------------------*/
 TIM_HandleTypeDef htim2;
 
+UART_HandleTypeDef huart2;
+
 /* USER CODE BEGIN PV */
 
 /* USER CODE END PV */
@@ -51,6 +53,7 @@ TIM_HandleTypeDef htim2;
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_TIM2_Init(void);
+static void MX_USART2_UART_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -90,8 +93,26 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_TIM2_Init();
+  MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
-	Motor_Init();
+	
+uint8_t rx_data;
+char cmd_buffer[8] = {0};
+uint8_t cmd_index = 0;
+
+uint32_t last_command_tick = 0;
+uint8_t motor_command_active = 0;
+
+Motor_Init();
+
+uint8_t startup_msg[] = "Motor UART Ready!\r\n";
+
+HAL_UART_Transmit(&huart2,
+                  startup_msg,
+                  sizeof(startup_msg) - 1,
+                  1000);
+
+
 
   /* USER CODE END 2 */
 
@@ -102,17 +123,140 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-		Motor_SetSpeed(20);
-    HAL_Delay(1000);
+		
+   
 
-    Motor_Stop();
-    HAL_Delay(1000);
+    // Receive one byte with a short timeout
+    // ??????10ms??????
+    if (HAL_UART_Receive(&huart2, &rx_data, 1, 10) == HAL_OK)
+    {
+        // Check whether the command line is complete
+        // ???????,????????
+        if (rx_data == '\r' || rx_data == '\n')
+        {
+            if (cmd_index > 0)
+            {
+                cmd_buffer[cmd_index] = '\0';
 
-    Motor_SetSpeed(-20);
-    HAL_Delay(1000);
+                // Forward command: F0 to F100
+                // ????
+                if (cmd_buffer[0] == 'F' && cmd_index >= 2)
+                {
+                    int speed = 0;
+                    uint8_t valid = 1;
 
-    Motor_Stop();
-    HAL_Delay(1000);
+                    for (uint8_t i = 1; i < cmd_index; i++)
+                    {
+                        if (cmd_buffer[i] < '0' || cmd_buffer[i] > '9')
+                        {
+                            valid = 0;
+                            break;
+                        }
+
+                        speed = speed * 10 + (cmd_buffer[i] - '0');
+                    }
+
+                    if (valid && speed <= 100)
+                    {
+                        Motor_SetSpeed(speed);
+                        motor_command_active = 1;
+                        last_command_tick = HAL_GetTick();
+
+                        HAL_UART_Transmit(&huart2,
+                            (uint8_t *)"OK Forward\r\n", 12, 1000);
+                    }
+                    else
+                    {
+                        HAL_UART_Transmit(&huart2,
+                            (uint8_t *)"Invalid Speed\r\n", 15, 1000);
+                    }
+                }
+
+                // Backward command: B0 to B100
+                // ????
+                else if (cmd_buffer[0] == 'B' && cmd_index >= 2)
+                {
+                    int speed = 0;
+                    uint8_t valid = 1;
+
+                    for (uint8_t i = 1; i < cmd_index; i++)
+                    {
+                        if (cmd_buffer[i] < '0' || cmd_buffer[i] > '9')
+                        {
+                            valid = 0;
+                            break;
+                        }
+
+                        speed = speed * 10 + (cmd_buffer[i] - '0');
+                    }
+
+                    if (valid && speed <= 100)
+                    {
+                        Motor_SetSpeed(-speed);
+                        motor_command_active = 1;
+                        last_command_tick = HAL_GetTick();
+
+                        HAL_UART_Transmit(&huart2,
+                            (uint8_t *)"OK Backward\r\n", 13, 1000);
+                    }
+                    else
+                    {
+                        HAL_UART_Transmit(&huart2,
+                            (uint8_t *)"Invalid Speed\r\n", 15, 1000);
+                    }
+                }
+
+                // Stop command
+                // ????
+                else if (cmd_buffer[0] == 'S' && cmd_index == 1)
+                {
+                    Motor_Stop();
+                    motor_command_active = 0;
+
+                    HAL_UART_Transmit(&huart2,
+                        (uint8_t *)"OK Stop\r\n", 9, 1000);
+                }
+
+                else
+                {
+                    HAL_UART_Transmit(&huart2,
+                        (uint8_t *)"Unknown Command\r\n", 17, 1000);
+                }
+
+                cmd_index = 0;
+            }
+        }
+        else
+        {
+            // Store received character
+            // ????????
+            if (cmd_index < sizeof(cmd_buffer) - 1)
+            {
+                cmd_buffer[cmd_index++] = (char)rx_data;
+            }
+            else
+            {
+                // Reset buffer if command is too long
+                // ??????????
+                cmd_index = 0;
+            }
+        }
+    }
+
+    // Stop motor if communication is lost
+    // ??1????????????????
+    if (motor_command_active &&
+        HAL_GetTick() - last_command_tick > 1000)
+    {
+        Motor_Stop();
+        motor_command_active = 0;
+
+        HAL_UART_Transmit(&huart2,
+            (uint8_t *)"Timeout: Motor Stopped\r\n", 24, 1000);
+    }
+
+
+
 
 		
   }
@@ -218,6 +362,39 @@ static void MX_TIM2_Init(void)
 
   /* USER CODE END TIM2_Init 2 */
   HAL_TIM_MspPostInit(&htim2);
+
+}
+
+/**
+  * @brief USART2 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_USART2_UART_Init(void)
+{
+
+  /* USER CODE BEGIN USART2_Init 0 */
+
+  /* USER CODE END USART2_Init 0 */
+
+  /* USER CODE BEGIN USART2_Init 1 */
+
+  /* USER CODE END USART2_Init 1 */
+  huart2.Instance = USART2;
+  huart2.Init.BaudRate = 9600;
+  huart2.Init.WordLength = UART_WORDLENGTH_8B;
+  huart2.Init.StopBits = UART_STOPBITS_1;
+  huart2.Init.Parity = UART_PARITY_NONE;
+  huart2.Init.Mode = UART_MODE_TX_RX;
+  huart2.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart2.Init.OverSampling = UART_OVERSAMPLING_16;
+  if (HAL_UART_Init(&huart2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN USART2_Init 2 */
+
+  /* USER CODE END USART2_Init 2 */
 
 }
 
