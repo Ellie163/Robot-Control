@@ -63,6 +63,10 @@ void Error_Handler(void);
 #define MOTOR_R_EN_GPIO_Port GPIOB
 #define MOTOR_L_EN_Pin GPIO_PIN_1
 #define MOTOR_L_EN_GPIO_Port GPIOB
+#define RIGHT_R_EN_Pin GPIO_PIN_10
+#define RIGHT_R_EN_GPIO_Port GPIOB
+#define RIGHT_L_EN_Pin GPIO_PIN_11
+#define RIGHT_L_EN_GPIO_Port GPIOB
 
 /* USER CODE BEGIN Private defines */
 
