@@ -158,8 +158,17 @@ HAL_UART_Transmit(&huart2,
 
                     if (valid && speed <= 100)
                     {
-                        Motor_SetSpeed(speed);
-                        motor_command_active = 1;
+                       if (speed > 0)
+{
+    Motor_SetSpeed(speed);
+    Motor_Enable();
+}
+else
+{
+    Motor_Stop();
+}
+
+motor_command_active = (speed > 0);
                         last_command_tick = HAL_GetTick();
 
                         HAL_UART_Transmit(&huart2,
@@ -192,8 +201,17 @@ HAL_UART_Transmit(&huart2,
 
                     if (valid && speed <= 100)
                     {
-                        Motor_SetSpeed(-speed);
-                        motor_command_active = 1;
+                        if (speed > 0)
+{
+    Motor_SetSpeed(-speed);
+    Motor_Enable();
+}
+else
+{
+    Motor_Stop();
+}
+
+motor_command_active = (speed > 0);
                         last_command_tick = HAL_GetTick();
 
                         HAL_UART_Transmit(&huart2,
@@ -246,7 +264,7 @@ HAL_UART_Transmit(&huart2,
     // Stop motor if communication is lost
     // ??1????????????????
     if (motor_command_active &&
-        HAL_GetTick() - last_command_tick > 1000)
+        HAL_GetTick() - last_command_tick > 3000)
     {
         Motor_Stop();
         motor_command_active = 0;
