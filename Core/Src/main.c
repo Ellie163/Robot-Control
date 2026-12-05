@@ -32,6 +32,8 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+#define ENCODER_CPR       1296.0f
+#define SPEED_SAMPLE_MS   100U
 
 /* USER CODE END PD */
 
@@ -57,6 +59,8 @@ volatile int16_t actual_speed_count = 0;
 
 static uint16_t encoder_last_count = 0;
 static uint32_t last_speed_tick = 0;
+/* Measured output shaft speed in RPM */
+volatile float actual_rpm = 0.0f;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -126,6 +130,9 @@ HAL_TIM_Encoder_Start(&htim3, TIM_CHANNEL_ALL);
 
 // Reset encoder counter
 __HAL_TIM_SET_COUNTER(&htim3, 0);
+/* Initialize speed sampling reference */
+encoder_last_count = __HAL_TIM_GET_COUNTER(&htim3);
+last_speed_tick = HAL_GetTick();
 
 uint8_t startup_msg[] = "Motor UART Ready!\r\n";
 
@@ -149,24 +156,36 @@ encoder_count = __HAL_TIM_GET_COUNTER(&htim3);
     /* USER CODE BEGIN 3 */
 		static uint32_t last_encoder_print = 0;
 		
-		/* Update encoder speed every 100 ms */
-if (HAL_GetTick() - last_speed_tick >= 100)
-{
-    last_speed_tick = HAL_GetTick();
+/* Update motor speed */
+uint32_t now = HAL_GetTick();
+uint32_t dt_ms = now - last_speed_tick;
 
+if (dt_ms >= SPEED_SAMPLE_MS)
+{
+    /* Read current encoder counter */
     uint16_t current_count =
         __HAL_TIM_GET_COUNTER(&htim3);
 
+    /* Calculate signed encoder increment */
     encoder_delta =
         (int16_t)(current_count - encoder_last_count);
 
-    encoder_last_count = current_count;
+    /* Calculate output shaft speed in RPM */
+    actual_rpm =
+        (float)encoder_delta * 60000.0f /
+        (ENCODER_CPR * (float)dt_ms);
 
     actual_speed_count = encoder_delta;
+
+    /* Save current sampling reference */
+    encoder_last_count = current_count;
+    last_speed_tick = now;
 }
 
 
-/* Print encoder feedback every 500 ms */
+
+
+/* Print motor speed every 500 ms */
 if (HAL_GetTick() - last_encoder_print >= 500)
 {
     last_encoder_print = HAL_GetTick();
@@ -174,13 +193,15 @@ if (HAL_GetTick() - last_encoder_print >= 500)
     char msg[80];
 
     int len = sprintf(msg,
-        "CNT: %u | Delta/100ms: %d\r\n",
+        "CNT: %u | Delta: %d | RPM: %d\r\n",
         (unsigned int)encoder_count,
-        (int)encoder_delta);
+        (int)encoder_delta,
+        (int)actual_rpm);
 
     HAL_UART_Transmit(&huart2,
         (uint8_t *)msg, len, 100);
 }
+
 
 		
    
