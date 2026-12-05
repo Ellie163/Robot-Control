@@ -127,3 +127,42 @@ void Motor_Stop(void)
         RIGHT_R_EN_Pin | RIGHT_L_EN_Pin,
         GPIO_PIN_RESET);
 }
+
+/* Enable left motor driver */
+void Motor_EnableLeft(void)
+{
+    HAL_GPIO_WritePin(GPIOB,
+        MOTOR_R_EN_Pin | MOTOR_L_EN_Pin,
+        GPIO_PIN_SET);
+}
+
+
+/* Enable right motor driver */
+void Motor_EnableRight(void)
+{
+    HAL_GPIO_WritePin(GPIOB,
+        RIGHT_R_EN_Pin | RIGHT_L_EN_Pin,
+        GPIO_PIN_SET);
+}
+
+
+/* Stop left motor */
+void Motor_StopLeft(void)
+{
+    Motor_SetLeftSpeed(0);
+
+    HAL_GPIO_WritePin(GPIOB,
+        MOTOR_R_EN_Pin | MOTOR_L_EN_Pin,
+        GPIO_PIN_RESET);
+}
+
+
+/* Stop right motor */
+void Motor_StopRight(void)
+{
+    Motor_SetRightSpeed(0);
+
+    HAL_GPIO_WritePin(GPIOB,
+        RIGHT_R_EN_Pin | RIGHT_L_EN_Pin,
+        GPIO_PIN_RESET);
+}
