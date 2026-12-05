@@ -22,7 +22,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "motor.h"
-
+#include <stdio.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -49,7 +49,14 @@ TIM_HandleTypeDef htim4;
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
+/* Encoder counter value */
+volatile uint16_t encoder_count = 0;
+/* Encoder speed measurement variables */
+volatile int16_t encoder_delta = 0;
+volatile int16_t actual_speed_count = 0;
 
+static uint16_t encoder_last_count = 0;
+static uint32_t last_speed_tick = 0;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -114,6 +121,12 @@ uint8_t motor_command_active = 0;
 
 Motor_Init();
 
+// Start encoder interface
+HAL_TIM_Encoder_Start(&htim3, TIM_CHANNEL_ALL);
+
+// Reset encoder counter
+__HAL_TIM_SET_COUNTER(&htim3, 0);
+
 uint8_t startup_msg[] = "Motor UART Ready!\r\n";
 
 HAL_UART_Transmit(&huart2,
@@ -129,9 +142,46 @@ HAL_UART_Transmit(&huart2,
   /* USER CODE BEGIN WHILE */
   while (1)
   {
+		// Read encoder counter
+encoder_count = __HAL_TIM_GET_COUNTER(&htim3);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+		static uint32_t last_encoder_print = 0;
+		
+		/* Update encoder speed every 100 ms */
+if (HAL_GetTick() - last_speed_tick >= 100)
+{
+    last_speed_tick = HAL_GetTick();
+
+    uint16_t current_count =
+        __HAL_TIM_GET_COUNTER(&htim3);
+
+    encoder_delta =
+        (int16_t)(current_count - encoder_last_count);
+
+    encoder_last_count = current_count;
+
+    actual_speed_count = encoder_delta;
+}
+
+
+/* Print encoder feedback every 500 ms */
+if (HAL_GetTick() - last_encoder_print >= 500)
+{
+    last_encoder_print = HAL_GetTick();
+
+    char msg[80];
+
+    int len = sprintf(msg,
+        "CNT: %u | Delta/100ms: %d\r\n",
+        (unsigned int)encoder_count,
+        (int)encoder_delta);
+
+    HAL_UART_Transmit(&huart2,
+        (uint8_t *)msg, len, 100);
+}
+
 		
    
 
