@@ -1,0 +1,56 @@
+[1mdiff --git a/Core/Src/main.c b/Core/Src/main.c[m
+[1mindex 2071423..5721d23 100644[m
+[1m--- a/Core/Src/main.c[m
+[1m+++ b/Core/Src/main.c[m
+[36m@@ -35,6 +35,7 @@[m
+ /* USER CODE BEGIN PD */[m
+ #define ENCODER_CPR       1296.0f[m
+ #define SPEED_SAMPLE_MS   100U[m
+[32m+[m[32m#define MOTOR_COMMAND_TIMEOUT_MS  20000U[m
+ [m
+ /* USER CODE END PD */[m
+ [m
+[36m@@ -138,11 +139,11 @@[m [muint8_t motor_command_active = 0;[m
+ Motor_Init();[m
+ [m
+ PID_Init(&motor_pid,[m
+[31m-         0.3f,[m
+[31m-         0.0f,[m
+[31m-         0.0f,[m
+[31m-         0.0f,[m
+[31m-         60.0f);[m
+[32m+[m[32m         0.3f,   // Kp[m
+[32m+[m[32m         0.1f,   // Ki[m
+[32m+[m[32m         0.0f,   // Kd[m
+[32m+[m[32m         0.0f,   // output_min[m
+[32m+[m[32m         60.0f); // output_max[m
+ [m
+ // Start encoder interface[m
+ HAL_TIM_Encoder_Start(&htim3, TIM_CHANNEL_ALL);[m
+[36m@@ -201,7 +202,7 @@[m [mif (dt_ms >= SPEED_SAMPLE_MS)[m
+     last_speed_tick = now;[m
+ 				/* Update closed-loop speed control */[m
+ if (motor_command_active && target_rpm > 0.0f &&[m
+[31m-    (now - last_command_tick <= 3000U))[m
+[32m+[m[32m    (now - last_command_tick <= MOTOR_COMMAND_TIMEOUT_MS))[m
+ {[m
+     speed_error = target_rpm - actual_rpm;[m
+ [m
+[36m@@ -243,7 +244,7 @@[m [mif (HAL_GetTick() - last_encoder_print >= 500)[m
+     // ??????10ms??????[m
+     if (HAL_UART_Receive(&huart2, &rx_data, 1, 10) == HAL_OK)[m
+     {[m
+[31m-			HAL_UART_Transmit(&huart2, &rx_data, 1, 100);[m
+[32m+[m[41m			[m
+         // Check whether the command line is complete[m
+         // ???????,????????[m
+         if (rx_data == '\r' || rx_data == '\n')[m
+[36m@@ -353,7 +354,7 @@[m [melse[m
+ [m
+     /* Stop motor if communication is lost */[m
+ if (motor_command_active &&[m
+[31m-    HAL_GetTick() - last_command_tick > 3000U)[m
+[32m+[m[32m    HAL_GetTick() - last_command_tick > MOTOR_COMMAND_TIMEOUT_MS)[m
+ {[m
+     motor_command_active = 0;[m
+ [m

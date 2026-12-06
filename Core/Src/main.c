@@ -35,6 +35,7 @@
 /* USER CODE BEGIN PD */
 #define ENCODER_CPR       1296.0f
 #define SPEED_SAMPLE_MS   100U
+#define MOTOR_COMMAND_TIMEOUT_MS  20000U
 
 /* USER CODE END PD */
 
@@ -138,11 +139,11 @@ uint8_t motor_command_active = 0;
 Motor_Init();
 
 PID_Init(&motor_pid,
-         0.3f,
-         0.0f,
-         0.0f,
-         0.0f,
-         60.0f);
+         0.3f,   // Kp
+         0.1f,   // Ki
+         0.0f,   // Kd
+         0.0f,   // output_min
+         60.0f); // output_max
 
 // Start encoder interface
 HAL_TIM_Encoder_Start(&htim3, TIM_CHANNEL_ALL);
@@ -201,7 +202,7 @@ if (dt_ms >= SPEED_SAMPLE_MS)
     last_speed_tick = now;
 				/* Update closed-loop speed control */
 if (motor_command_active && target_rpm > 0.0f &&
-    (now - last_command_tick <= 3000U))
+    (now - last_command_tick <= MOTOR_COMMAND_TIMEOUT_MS))
 {
     speed_error = target_rpm - actual_rpm;
 
@@ -243,7 +244,7 @@ if (HAL_GetTick() - last_encoder_print >= 500)
     // ??????10ms??????
     if (HAL_UART_Receive(&huart2, &rx_data, 1, 10) == HAL_OK)
     {
-			HAL_UART_Transmit(&huart2, &rx_data, 1, 100);
+			
         // Check whether the command line is complete
         // ???????,????????
         if (rx_data == '\r' || rx_data == '\n')
@@ -353,7 +354,7 @@ else
 
     /* Stop motor if communication is lost */
 if (motor_command_active &&
-    HAL_GetTick() - last_command_tick > 3000U)
+    HAL_GetTick() - last_command_tick > MOTOR_COMMAND_TIMEOUT_MS)
 {
     motor_command_active = 0;
 
