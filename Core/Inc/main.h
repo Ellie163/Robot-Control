@@ -67,6 +67,10 @@ void Error_Handler(void);
 #define RIGHT_R_EN_GPIO_Port GPIOB
 #define RIGHT_L_EN_Pin GPIO_PIN_11
 #define RIGHT_L_EN_GPIO_Port GPIOB
+#define SERVO_YAW_Pin GPIO_PIN_8
+#define SERVO_YAW_GPIO_Port GPIOB
+#define SERVO_PITCH_Pin GPIO_PIN_9
+#define SERVO_PITCH_GPIO_Port GPIOB
 
 /* USER CODE BEGIN Private defines */
 

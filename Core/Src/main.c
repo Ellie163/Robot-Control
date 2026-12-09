@@ -24,6 +24,7 @@
 #include "motor.h"
 #include <stdio.h>
 #include "pid.h"
+#include "servo.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -176,6 +177,9 @@ static void StopBothMotors(void)
 }
 
 
+
+
+
 /* USER CODE END 0 */
 
 /**
@@ -220,6 +224,15 @@ char cmd_buffer[8] = {0};
 uint8_t cmd_index = 0;
 
 Motor_Init();
+
+/* Initialize servo driver */
+Servo_Init();
+
+/* Clear pending TIM1 update flag */
+__HAL_TIM_CLEAR_FLAG(&htim1, TIM_FLAG_UPDATE);
+
+/* Enable TIM1 update interrupt */
+__HAL_TIM_ENABLE_IT(&htim1, TIM_IT_UPDATE);
 
 /* Initialize left PID */
 PID_Init(&left_pid,
@@ -397,6 +410,52 @@ if (HAL_UART_Receive(&huart2, &rx_data, 1, 10) == HAL_OK)
                 HAL_UART_Transmit(&huart2,
                     (uint8_t *)"OK Stop\r\n", 9, 100);
             }
+						
+						
+/* Servo angle commands: Y90, P90 */
+else if ((cmd_buffer[0] == 'Y' ||
+          cmd_buffer[0] == 'P') &&
+         cmd_index >= 2)
+{
+    int angle = 0;
+    uint8_t valid = 1;
+
+    /* Parse target angle */
+    for (uint8_t i = 1; i < cmd_index; i++)
+    {
+        if (cmd_buffer[i] < '0' ||
+            cmd_buffer[i] > '9')
+        {
+            valid = 0;
+            break;
+        }
+
+        angle = angle * 10 +
+                (cmd_buffer[i] - '0');
+    }
+
+    /* Check safe angle range */
+    if (valid && angle >= 63 && angle <= 117)
+    {
+        if (cmd_buffer[0] == 'Y')
+        {
+            Servo_SetYaw((uint16_t)angle);
+        }
+        else
+        {
+            Servo_SetPitch((uint16_t)angle);
+        }
+
+        HAL_UART_Transmit(&huart2,
+            (uint8_t *)"OK Servo\r\n", 10, 100);
+    }
+    else
+    {
+        HAL_UART_Transmit(&huart2,
+            (uint8_t *)"Invalid Angle\r\n", 15, 100);
+    }
+}
+
 
             /* Speed commands: F100, L100, R100 */
             else if ((cmd_buffer[0] == 'F' ||
@@ -824,7 +883,8 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOB, MOTOR_R_EN_Pin|MOTOR_L_EN_Pin|RIGHT_R_EN_Pin|RIGHT_L_EN_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOB, MOTOR_R_EN_Pin|MOTOR_L_EN_Pin|RIGHT_R_EN_Pin|RIGHT_L_EN_Pin
+                          |SERVO_YAW_Pin|SERVO_PITCH_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin : PC13 */
   GPIO_InitStruct.Pin = GPIO_PIN_13;
@@ -833,8 +893,10 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
 
-  /*Configure GPIO pins : MOTOR_R_EN_Pin MOTOR_L_EN_Pin RIGHT_R_EN_Pin RIGHT_L_EN_Pin */
-  GPIO_InitStruct.Pin = MOTOR_R_EN_Pin|MOTOR_L_EN_Pin|RIGHT_R_EN_Pin|RIGHT_L_EN_Pin;
+  /*Configure GPIO pins : MOTOR_R_EN_Pin MOTOR_L_EN_Pin RIGHT_R_EN_Pin RIGHT_L_EN_Pin
+                           SERVO_YAW_Pin SERVO_PITCH_Pin */
+  GPIO_InitStruct.Pin = MOTOR_R_EN_Pin|MOTOR_L_EN_Pin|RIGHT_R_EN_Pin|RIGHT_L_EN_Pin
+                          |SERVO_YAW_Pin|SERVO_PITCH_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
@@ -845,9 +907,19 @@ static void MX_GPIO_Init(void)
   /* USER CODE END MX_GPIO_Init_2 */
 }
 
+
 /* USER CODE BEGIN 4 */
 
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+    if (htim->Instance == TIM1)
+    {
+        Servo_Tick();
+    }
+}
+
 /* USER CODE END 4 */
+
 
 /**
   * @brief  This function is executed in case of error occurrence.
