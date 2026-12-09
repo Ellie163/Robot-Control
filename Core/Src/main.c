@@ -33,9 +33,15 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+/* Encoder configuration */
 #define ENCODER_CPR       1296.0f
 #define SPEED_SAMPLE_MS   100U
-#define MOTOR_COMMAND_TIMEOUT_MS  20000U
+#define MOTOR_COMMAND_TIMEOUT_MS  25000U
+
+/* Encoder direction correction */
+/* Change to -1 if measured RPM has the wrong sign */
+#define LEFT_ENCODER_SIGN   1
+#define RIGHT_ENCODER_SIGN  1
 
 /* USER CODE END PD */
 
@@ -53,27 +59,35 @@ TIM_HandleTypeDef htim4;
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
-/* Encoder counter value */
-volatile uint16_t encoder_count = 0;
-/* Encoder speed measurement variables */
-volatile int16_t encoder_delta = 0;
-volatile int16_t actual_speed_count = 0;
 
-static uint16_t encoder_last_count = 0;
+
+/* Two independent PID controllers */
+PID_t left_pid;
+PID_t right_pid;
+
+/* Left motor encoder variables */
+volatile uint16_t left_encoder_count = 0;
+volatile int16_t left_encoder_delta = 0;
+static uint16_t left_encoder_last_count = 0;
+volatile float left_actual_rpm = 0.0f;
+volatile float left_target_rpm = 0.0f;
+volatile float left_pid_output = 0.0f;
+
+/* Right motor encoder variables */
+volatile uint16_t right_encoder_count = 0;
+volatile int16_t right_encoder_delta = 0;
+static uint16_t right_encoder_last_count = 0;
+volatile float right_actual_rpm = 0.0f;
+volatile float right_target_rpm = 0.0f;
+volatile float right_pid_output = 0.0f;
+
+/* Motor command states */
+uint8_t left_motor_active = 0;
+uint8_t right_motor_active = 0;
+
+uint32_t last_command_tick = 0;
 static uint32_t last_speed_tick = 0;
-/* Measured output shaft speed in RPM */
-volatile float actual_rpm = 0.0f;
-/* PID controller instance */
-PID_t motor_pid;
 
-/* Target motor speed in RPM */
-volatile float target_rpm = 0.0f;
-
-/* PID output duty cycle */
-volatile float pid_output = 0.0f;
-
-/* Speed control error */
-volatile float speed_error = 0.0f;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -90,6 +104,77 @@ static void MX_TIM4_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+/* Set left motor target speed */
+static void SetLeftTarget(float rpm)
+{
+    if (rpm > 0.0f)
+    {
+        if (!left_motor_active)
+        {
+            PID_Reset(&left_pid);
+            Motor_SetLeftSpeed(0);
+            Motor_EnableLeft();
+        }
+
+        left_target_rpm = rpm;
+        left_motor_active = 1;
+    }
+    else
+    {
+        left_target_rpm = 0.0f;
+        left_motor_active = 0;
+        left_pid_output = 0.0f;
+
+        PID_Reset(&left_pid);
+        Motor_StopLeft();
+    }
+}
+
+/* Set right motor target speed */
+static void SetRightTarget(float rpm)
+{
+    if (rpm > 0.0f)
+    {
+        if (!right_motor_active)
+        {
+            PID_Reset(&right_pid);
+            Motor_SetRightSpeed(0);
+            Motor_EnableRight();
+        }
+
+        right_target_rpm = rpm;
+        right_motor_active = 1;
+    }
+    else
+    {
+        right_target_rpm = 0.0f;
+        right_motor_active = 0;
+        right_pid_output = 0.0f;
+
+        PID_Reset(&right_pid);
+        Motor_StopRight();
+    }
+}
+
+/* Stop both motors */
+static void StopBothMotors(void)
+{
+    left_motor_active = 0;
+    right_motor_active = 0;
+
+    left_target_rpm = 0.0f;
+    right_target_rpm = 0.0f;
+
+    left_pid_output = 0.0f;
+    right_pid_output = 0.0f;
+
+    PID_Reset(&left_pid);
+    PID_Reset(&right_pid);
+
+    Motor_Stop();
+}
+
 
 /* USER CODE END 0 */
 
@@ -129,32 +214,50 @@ int main(void)
   MX_TIM4_Init();
   /* USER CODE BEGIN 2 */
 	
+
 uint8_t rx_data;
 char cmd_buffer[8] = {0};
 uint8_t cmd_index = 0;
 
-uint32_t last_command_tick = 0;
-uint8_t motor_command_active = 0;
-
 Motor_Init();
 
-PID_Init(&motor_pid,
-         0.3f,   // Kp
-         0.1f,   // Ki
-         0.0f,   // Kd
-         0.0f,   // output_min
-         60.0f); // output_max
+/* Initialize left PID */
+PID_Init(&left_pid,
+         0.3f,
+         0.1f,
+         0.0f,
+         0.0f,
+         60.0f);
 
-// Start encoder interface
+/* Initialize right PID */
+PID_Init(&right_pid,
+         0.3f,
+         0.1f,
+         0.0f,
+         0.0f,
+         60.0f);
+
+/* Start left encoder: TIM3 */
 HAL_TIM_Encoder_Start(&htim3, TIM_CHANNEL_ALL);
 
-// Reset encoder counter
+/* Start right encoder: TIM4 */
+HAL_TIM_Encoder_Start(&htim4, TIM_CHANNEL_ALL);
+
+/* Reset encoder counters */
 __HAL_TIM_SET_COUNTER(&htim3, 0);
-/* Initialize speed sampling reference */
-encoder_last_count = __HAL_TIM_GET_COUNTER(&htim3);
+__HAL_TIM_SET_COUNTER(&htim4, 0);
+
+/* Initialize encoder sampling references */
+left_encoder_last_count =
+    __HAL_TIM_GET_COUNTER(&htim3);
+
+right_encoder_last_count =
+    __HAL_TIM_GET_COUNTER(&htim4);
+
 last_speed_tick = HAL_GetTick();
 
-uint8_t startup_msg[] = "Motor UART Ready!\r\n";
+/* Initialize UART */
+uint8_t startup_msg[] = "Dual Motor UART Ready!\r\n";
 
 HAL_UART_Transmit(&huart2,
                   startup_msg,
@@ -169,210 +272,220 @@ HAL_UART_Transmit(&huart2,
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-		// Read encoder counter
-encoder_count = __HAL_TIM_GET_COUNTER(&htim3);
+	
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-		static uint32_t last_encoder_print = 0;
 		
-/* Update motor speed */
+/* Variables for periodic UART printing */
+static uint32_t last_encoder_print = 0;
+
+/* Get current system time */
 uint32_t now = HAL_GetTick();
+
+/* Update motor speed every 100 ms */
 uint32_t dt_ms = now - last_speed_tick;
 
 if (dt_ms >= SPEED_SAMPLE_MS)
 {
-    /* Read current encoder counter */
-    uint16_t current_count =
+    /* Read left encoder */
+    uint16_t left_current_count =
         __HAL_TIM_GET_COUNTER(&htim3);
 
-    /* Calculate signed encoder increment */
-    encoder_delta =
-        (int16_t)(current_count - encoder_last_count);
+    /* Read right encoder */
+    uint16_t right_current_count =
+        __HAL_TIM_GET_COUNTER(&htim4);
+	
+		/* Update encoder values for debugging */
+left_encoder_count = left_current_count;
+right_encoder_count = right_current_count;
 
-    /* Calculate output shaft speed in RPM */
-    actual_rpm =
-        (float)encoder_delta * 60000.0f /
+    /* Calculate left encoder increment */
+    left_encoder_delta =
+        (int16_t)(left_current_count - left_encoder_last_count);
+
+    /* Calculate right encoder increment */
+    right_encoder_delta =
+        (int16_t)(right_current_count - right_encoder_last_count);
+
+    /* Correct encoder direction */
+    left_encoder_delta *= LEFT_ENCODER_SIGN;
+    right_encoder_delta *= RIGHT_ENCODER_SIGN;
+
+    /* Calculate left motor RPM */
+    left_actual_rpm =
+        (float)left_encoder_delta * 60000.0f /
         (ENCODER_CPR * (float)dt_ms);
 
-    actual_speed_count = encoder_delta;
+    /* Calculate right motor RPM */
+    right_actual_rpm =
+        (float)right_encoder_delta * 60000.0f /
+        (ENCODER_CPR * (float)dt_ms);
 
-    /* Save current sampling reference */
-    encoder_last_count = current_count;
+    /* Save current encoder counts */
+    left_encoder_last_count = left_current_count;
+    right_encoder_last_count = right_current_count;
+
+    /* Update sampling reference */
     last_speed_tick = now;
-				/* Update closed-loop speed control */
-if (motor_command_active && target_rpm > 0.0f &&
-    (now - last_command_tick <= MOTOR_COMMAND_TIMEOUT_MS))
-{
-    speed_error = target_rpm - actual_rpm;
 
-    pid_output = PID_Update(&motor_pid,
-                            target_rpm,
-                            actual_rpm,
-                            (float)dt_ms / 1000.0f);
+    /* Left motor closed-loop control */
+    if (left_motor_active)
+    {
+        left_pid_output = PID_Update(
+            &left_pid,
+            left_target_rpm,
+            left_actual_rpm,
+            (float)dt_ms / 1000.0f
+        );
 
-    Motor_SetLeftSpeed((int16_t)pid_output);
+        Motor_SetLeftSpeed((int16_t)left_pid_output);
+    }
+
+    /* Right motor closed-loop control */
+    if (right_motor_active)
+    {
+        right_pid_output = PID_Update(
+            &right_pid,
+            right_target_rpm,
+            right_actual_rpm,
+            (float)dt_ms / 1000.0f
+        );
+
+        Motor_SetRightSpeed((int16_t)right_pid_output);
+    }
 }
-}
 
 
-
-
-/* Print motor speed every 500 ms */
+/* Print motor information every 500 ms */
 if (HAL_GetTick() - last_encoder_print >= 500)
 {
     last_encoder_print = HAL_GetTick();
 
-    char msg[80];
+    char msg[120];
 
-   int len = sprintf(msg,
-    "Target:%d Actual:%d Error:%d PWM:%d%%\r\n",
-    (int)target_rpm,
-    (int)actual_rpm,
-    (int)speed_error,
-    (int)pid_output);
+    int len = sprintf(msg,
+        "L:T%d A%d PWM%d%% | R:T%d A%d PWM%d%%\r\n",
+        (int)left_target_rpm,
+        (int)left_actual_rpm,
+        (int)left_pid_output,
+        (int)right_target_rpm,
+        (int)right_actual_rpm,
+        (int)right_pid_output);
 
     HAL_UART_Transmit(&huart2,
-        (uint8_t *)msg, len, 100);
+                      (uint8_t *)msg,
+                      len,
+                      100);
 }
 
 
-		
-   
-
-    // Receive one byte with a short timeout
-    // ??????10ms??????
-    if (HAL_UART_Receive(&huart2, &rx_data, 1, 10) == HAL_OK)
-    {
-			
-        // Check whether the command line is complete
-        // ???????,????????
-        if (rx_data == '\r' || rx_data == '\n')
-        {
-            if (cmd_index > 0)
-            {
-                cmd_buffer[cmd_index] = '\0';
-
-               
-/* Forward speed command: F0 to F150 RPM */
-if (cmd_buffer[0] == 'F' && cmd_index >= 2)
+/* Receive UART command */
+if (HAL_UART_Receive(&huart2, &rx_data, 1, 10) == HAL_OK)
 {
-    int speed = 0;
-    uint8_t valid = 1;
-
-    for (uint8_t i = 1; i < cmd_index; i++)
+    if (rx_data == '\r' || rx_data == '\n')
     {
-        if (cmd_buffer[i] < '0' ||
-            cmd_buffer[i] > '9')
+        if (cmd_index > 0)
         {
-            valid = 0;
-            break;
-        }
+            cmd_buffer[cmd_index] = '\0';
 
-        speed = speed * 10 + (cmd_buffer[i] - '0');
-    }
-
-    if (valid && speed <= 150)
-    {
-        if (speed > 0)
-        {
-            /* Reset PID only when starting */
-            if (!motor_command_active)
+            /* Stop both motors */
+            if (cmd_buffer[0] == 'S' && cmd_index == 1)
             {
-                PID_Reset(&motor_pid);
-                Motor_SetLeftSpeed(0);
-                Motor_EnableLeft();
+                StopBothMotors();
+
+                HAL_UART_Transmit(&huart2,
+                    (uint8_t *)"OK Stop\r\n", 9, 100);
             }
 
-            /* Set target speed instead of PWM */
-            target_rpm = (float)speed;
-
-            last_command_tick = HAL_GetTick();
-            motor_command_active = 1;
-        }
-        else
-        {
-            motor_command_active = 0;
-            target_rpm = 0.0f;
-            pid_output = 0.0f;
-            speed_error = 0.0f;
-
-            PID_Reset(&motor_pid);
-            Motor_StopLeft();
-        }
-
-        HAL_UART_Transmit(&huart2,
-            (uint8_t *)"OK Target\r\n", 11, 100);
-    }
-    else
-    {
-        HAL_UART_Transmit(&huart2,
-            (uint8_t *)"Invalid Speed\r\n", 15, 100);
-    }
-}
-
-/* Stop command */
-else if (cmd_buffer[0] == 'S' && cmd_index == 1)
-{
-    motor_command_active = 0;
-    target_rpm = 0.0f;
-    pid_output = 0.0f;
-    speed_error = 0.0f;
-
-    PID_Reset(&motor_pid);
-    Motor_StopLeft();
-
-    HAL_UART_Transmit(&huart2,
-        (uint8_t *)"OK Stop\r\n", 9, 100);
-}
-
-/* Unknown or unsupported command */
-else
-{
-    HAL_UART_Transmit(&huart2,
-        (uint8_t *)"Unknown Command\r\n", 17, 100);
-}
-
-
-                               cmd_index = 0;
-            }
-        }
-        else
-        {
-            /* Store received character */
-            if (cmd_index < sizeof(cmd_buffer) - 1)
+            /* Speed commands: F100, L100, R100 */
+            else if ((cmd_buffer[0] == 'F' ||
+                      cmd_buffer[0] == 'L' ||
+                      cmd_buffer[0] == 'R') &&
+                     cmd_index >= 2)
             {
-                cmd_buffer[cmd_index++] = (char)rx_data;
+                int speed = 0;
+                uint8_t valid = 1;
+
+                for (uint8_t i = 1; i < cmd_index; i++)
+                {
+                    if (cmd_buffer[i] < '0' ||
+                        cmd_buffer[i] > '9')
+                    {
+                        valid = 0;
+                        break;
+                    }
+
+                    speed = speed * 10 +
+                            (cmd_buffer[i] - '0');
+                }
+
+                if (valid && speed <= 150)
+                {
+                    /* F: Set both motors */
+                    if (cmd_buffer[0] == 'F')
+                    {
+                        SetLeftTarget((float)speed);
+                        SetRightTarget((float)speed);
+                    }
+
+                    /* L: Set left motor only */
+                    else if (cmd_buffer[0] == 'L')
+                    {
+                        SetLeftTarget((float)speed);
+                    }
+
+                    /* R: Set right motor only */
+                    else if (cmd_buffer[0] == 'R')
+                    {
+                        SetRightTarget((float)speed);
+                    }
+
+                    last_command_tick = HAL_GetTick();
+
+                    HAL_UART_Transmit(&huart2,
+                        (uint8_t *)"OK Target\r\n", 11, 100);
+                }
+                else
+                {
+                    HAL_UART_Transmit(&huart2,
+                        (uint8_t *)"Invalid Speed\r\n", 15, 100);
+                }
             }
             else
             {
-                /* Reset buffer if command is too long */
-                cmd_index = 0;
+                HAL_UART_Transmit(&huart2,
+                    (uint8_t *)"Unknown Command\r\n", 17, 100);
             }
+
+            cmd_index = 0;
         }
     }
-
-    /* Stop motor if communication is lost */
-if (motor_command_active &&
-    HAL_GetTick() - last_command_tick > MOTOR_COMMAND_TIMEOUT_MS)
-{
-    motor_command_active = 0;
-
-    target_rpm = 0.0f;
-    pid_output = 0.0f;
-    speed_error = 0.0f;
-
-    PID_Reset(&motor_pid);
-    Motor_StopLeft();
-
-    HAL_UART_Transmit(&huart2,
-        (uint8_t *)"Timeout: Motor Stopped\r\n",
-        24, 100);
+    else
+    {
+        /* Store received character */
+        if (cmd_index < sizeof(cmd_buffer) - 1)
+        {
+            cmd_buffer[cmd_index++] = (char)rx_data;
+        }
+        else
+        {
+            cmd_index = 0;
+        }
+    }
 }
 
+/* Stop both motors if communication times out */
+if ((left_motor_active || right_motor_active) &&
+    HAL_GetTick() - last_command_tick >
+    MOTOR_COMMAND_TIMEOUT_MS)
+{
+    StopBothMotors();
 
-
-		
+    HAL_UART_Transmit(&huart2,
+        (uint8_t *)"Timeout: Motors Stopped\r\n",
+        25, 100);
+}
   }
   /* USER CODE END 3 */
 }
