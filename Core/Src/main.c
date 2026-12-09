@@ -227,7 +227,7 @@ PID_Init(&left_pid,
          0.1f,
          0.0f,
          0.0f,
-         60.0f);
+         80.0f);
 
 /* Initialize right PID */
 PID_Init(&right_pid,
@@ -235,7 +235,7 @@ PID_Init(&right_pid,
          0.1f,
          0.0f,
          0.0f,
-         60.0f);
+         80.0f);
 
 /* Start left encoder: TIM3 */
 HAL_TIM_Encoder_Start(&htim3, TIM_CHANNEL_ALL);
