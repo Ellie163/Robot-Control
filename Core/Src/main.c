@@ -37,12 +37,11 @@
 /* Encoder configuration */
 #define ENCODER_CPR       1296.0f
 #define SPEED_SAMPLE_MS   100U
-#define MOTOR_COMMAND_TIMEOUT_MS  25000U
+#define MOTOR_COMMAND_TIMEOUT_MS  1000U
 
 /* Encoder direction correction */
-/* Change to -1 if measured RPM has the wrong sign */
 #define LEFT_ENCODER_SIGN   1
-#define RIGHT_ENCODER_SIGN  1
+#define RIGHT_ENCODER_SIGN -1
 
 /* USER CODE END PD */
 
@@ -109,9 +108,9 @@ static void MX_TIM4_Init(void);
 /* Set left motor target speed */
 static void SetLeftTarget(float rpm)
 {
-    if (rpm > 0.0f)
+    if (rpm != 0.0f)
     {
-        if (!left_motor_active)
+        if (!left_motor_active || rpm * left_target_rpm < 0.0f)
         {
             PID_Reset(&left_pid);
             Motor_SetLeftSpeed(0);
@@ -135,9 +134,9 @@ static void SetLeftTarget(float rpm)
 /* Set right motor target speed */
 static void SetRightTarget(float rpm)
 {
-    if (rpm > 0.0f)
+    if (rpm != 0.0f)
     {
-        if (!right_motor_active)
+        if (!right_motor_active ||  rpm * right_target_rpm < 0.0f)
         {
             PID_Reset(&right_pid);
             Motor_SetRightSpeed(0);
@@ -239,7 +238,7 @@ PID_Init(&left_pid,
          0.3f,
          0.1f,
          0.0f,
-         0.0f,
+         -80.0f,
          80.0f);
 
 /* Initialize right PID */
@@ -247,7 +246,7 @@ PID_Init(&right_pid,
          0.3f,
          0.1f,
          0.0f,
-         0.0f,
+         -80.0f,
          80.0f);
 
 /* Start left encoder: TIM3 */
@@ -460,7 +459,10 @@ else if ((cmd_buffer[0] == 'Y' ||
             /* Speed commands: F100, L100, R100 */
             else if ((cmd_buffer[0] == 'F' ||
                       cmd_buffer[0] == 'L' ||
-                      cmd_buffer[0] == 'R') &&
+                      cmd_buffer[0] == 'R' ||
+											cmd_buffer[0] == 'A' ||
+											cmd_buffer[0] == 'D' ||
+											cmd_buffer[0] == 'B') &&
                      cmd_index >= 2)
             {
                 int speed = 0;
@@ -499,6 +501,27 @@ else if ((cmd_buffer[0] == 'Y' ||
                     {
                         SetRightTarget((float)speed);
                     }
+										
+										/* A: Turn left */
+										else if (cmd_buffer[0] == 'A')
+										{
+												SetLeftTarget((float)speed * 0.5f);
+												SetRightTarget((float)speed);
+										}
+
+										/* D: Turn right */
+										else if (cmd_buffer[0] == 'D')
+										{
+												SetLeftTarget((float)speed);
+												SetRightTarget((float)speed * 0.5f);
+										}
+										
+										/* B: Move backward */
+										else if (cmd_buffer[0] == 'B')
+										{
+												SetLeftTarget(-(float)speed);
+												SetRightTarget(-(float)speed);
+										}
 
                     last_command_tick = HAL_GetTick();
 

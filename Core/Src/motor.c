@@ -86,7 +86,8 @@ void Motor_SetLeftSpeed(int16_t speed)
 /* Set right motor speed: TIM1 */
 void Motor_SetRightSpeed(int16_t speed)
 {
-    Motor_SetPWM(&htim1, speed);
+   /* Reverse direction for mirrored motor mounting */
+    Motor_SetPWM(&htim1, -speed);
 }
 
 
